@@ -1,11 +1,11 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scryptSync } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { dbFile, port, settingsKeyFile, encryptedSettingPrefix } from "./config.js";
+import { settingsKeyFile, encryptedSettingPrefix } from "./config.js";
 import { appState, log } from "./state.js";
 import { db, readAllSettingsStmt, upsertSettingStmt } from "./db.js";
 import { schedulePresets, rescheduleCycle, defaultSchedulePreset } from "./scheduler.js";
-import type { AppSettings, OperationLogEntry } from "./types.js";
+import type { OperationLogEntry } from "./types.js";
 export function smtpConfigFromSettings() {
   return {
     host: appState.settings.smtpHost,
@@ -40,7 +40,7 @@ export function getSettingsEncryptionKey() {
   if (fs.existsSync(settingsKeyFile)) {
     const storedKey = Buffer.from(fs.readFileSync(settingsKeyFile, "utf8").trim(), "base64");
     if (storedKey.length !== 32) {
-      throw new Error(`Invalid appState.settings key file: ${settingsKeyFile}`);
+      throw new Error(`Invalid settings key file: ${settingsKeyFile}`);
     }
     return storedKey;
   }

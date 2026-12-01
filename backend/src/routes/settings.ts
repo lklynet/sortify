@@ -1,12 +1,9 @@
 import express from "express";
-import crypto from "node:crypto";
-import { appState, log } from "../state.js";
-import { dbFile } from "../config.js";
+import { appState } from "../state.js";
 import { persistSettings, appendLog, settingsSnapshot, smtpConfigFromSettings, syncWorkerConnectionFromSettings, clamp } from "../settings.js";
 import { sendSmtpEmail, isSmtpConfigured, type SmtpConfig } from "../email.js";
 import { schedulePresets, rescheduleCycle } from "../scheduler.js";
 import { stopWorkerScheduler, setWorkerScheduleHints } from "../worker.js";
-import type { OperationLogEntry, AppSettings } from "../types.js";
 
 const router = express.Router();
 
@@ -116,7 +113,7 @@ router.post("/api/settings/smtp/test", async (req, res) => {
 <body style="margin:0;padding:24px;background:#f4f4f5;color:#18181b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
   <div style="max-width:560px;margin:0 auto;">
     <h1 style="font-size:20px;margin:0 0 8px;">Sortify SMTP test</h1>
-    <p style="margin:0 0 16px;color:#52525b;font-size:14px;">This is a test message sent from Sortify on ${dateLabel}. If you can read this, your SMTP appState.settings work.</p>
+    <p style="margin:0 0 16px;color:#52525b;font-size:14px;">This is a test message sent from Sortify on ${dateLabel}. If you can read this, your SMTP settings work.</p>
   </div>
 </body>
 </html>`;

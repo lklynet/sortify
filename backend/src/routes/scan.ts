@@ -1,10 +1,10 @@
 import express from "express";
 import { randomUUID } from "node:crypto";
-import { appState, log } from "../state.js";
+import { appState } from "../state.js";
 import { scanLibrary, resolveConnection, parseScanLimit } from "../scan.js";
 import { refreshRecommendedPlaylists, syncSubsonicPlaylists } from "../playlists.js";
 import { enqueueScan } from "../scheduler.js";
-import { syncWorkerConnectionFromSettings, persistSettings, appendLog } from "../settings.js";
+import { appendLog } from "../settings.js";
 import type { ScanProgress } from "../types.js";
 import type { SubsonicConnection } from "../subsonic-client.js";
 

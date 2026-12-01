@@ -33,11 +33,10 @@ export function buildTrackFilterWhere(filters: Record<string, unknown>): { where
   if (searchQuery) {
     const tokens = searchQuery.split(/\s+/).filter(Boolean);
     if (tokens.length > 0) {
-      // A track matches when any search token appears in its title, artist, or album.
       clauses.push(
         `(${tokens
-          .map(() => "lower(title) LIKE ? ESCAPE '\\' OR lower(artist) LIKE ? ESCAPE '\\' OR lower(album) LIKE ? ESCAPE '\\'")
-          .join(" OR ")})`
+          .map(() => "(lower(title) LIKE ? ESCAPE '\\' OR lower(artist) LIKE ? ESCAPE '\\' OR lower(album) LIKE ? ESCAPE '\\')")
+          .join(" AND ")})`
       );
       for (const token of tokens) {
         const escaped = `%${escapeLike(token.toLowerCase())}%`;

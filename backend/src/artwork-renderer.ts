@@ -1,8 +1,5 @@
 import sharp from "sharp";
 import { QuantizerCelebi, Score } from "@material/material-color-utilities";
-import { createLogger } from "./logger.js";
-
-const log = createLogger("artwork");
 
 export function sanitizeFilename(value: string): string {
   return value

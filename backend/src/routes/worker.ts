@@ -1,5 +1,5 @@
 import express from "express";
-import { appState, log } from "../state.js";
+import { appState } from "../state.js";
 import { workerSnapshot, setWorkerScheduleHints, startWorkerScheduler, stopWorkerScheduler, runWorkerCycle } from "../worker.js";
 import { persistSettings, clamp, appendLog } from "../settings.js";
 import type { SubsonicConnection } from "../subsonic-client.js";

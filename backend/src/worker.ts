@@ -1,15 +1,10 @@
-import { schedulePresets, tryLockCycle, rescheduleCycle, enqueueScan, claimScheduledCycles, defaultSchedulePreset, schedulerTick } from "./scheduler.js";
+import { schedulePresets, tryLockCycle, claimScheduledCycles, schedulerTick } from "./scheduler.js";
 import { randomUUID } from "node:crypto";
 import { sendWeeklyDigestEmail, isSmtpConfigured } from "./email.js";
 import { refreshRecommendedPlaylists, syncSubsonicPlaylists } from "./playlists.js";
-import { syncWorkerConnectionFromSettings, appendLog, persistSettings, smtpConfigFromSettings } from "./settings.js";
-import { hashSeed } from "./playlist-generator.js";
-import { buildSubsonicStreamUrl, getSubsonicConnection, uploadNavidromePlaylistArtwork, navidromeLogin } from "./subsonic-client.js";
-import { renderPlaylistArtwork, sanitizeFilename } from "./artwork-renderer.js";
-import { deleteGeneratedArtworkFile, isoWeekKey, scanLibrary } from "./scan.js";
-import { generatedArtworkDir, playlistArtworkRenderVersion } from "./config.js";
-import { appState, log, workerTickMs } from "./state.js";
-import type { PlaylistRecord } from "./types.js";
+import { appendLog, persistSettings, smtpConfigFromSettings } from "./settings.js";
+import { isoWeekKey, scanLibrary } from "./scan.js";
+import { appState, workerTickMs } from "./state.js";
 
 export function weeklyStartIso(now = new Date()): string {
   const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
