@@ -1,7 +1,7 @@
 import { createLogger } from "./logger.js";
 import { defaultSettings } from "./config.js";
 import type { SubsonicConnection } from "./subsonic-client.js";
-import type { AppSettings, OperationLogEntry, ScanProgress, WorkerState } from "./types.js";
+import type { OperationLogEntry, ScanProgress, WorkerState } from "./types.js";
 
 export const log = createLogger("server");
 export const workerTickMs = 60_000;

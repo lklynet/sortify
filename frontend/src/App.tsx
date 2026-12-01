@@ -491,6 +491,9 @@ function App() {
     if (settingsDraft.lastFmApiKey.trim()) {
       nextSettings.lastFmApiKey = settingsDraft.lastFmApiKey.trim();
     }
+    if (settingsDraft.smtpPassword.trim()) {
+      nextSettings.smtpPassword = settingsDraft.smtpPassword.trim();
+    }
     return nextSettings;
   }, [settingsDraft]);
   const connectionPayload = useMemo(() => {
@@ -730,9 +733,9 @@ function App() {
   const saveRadioPlaylist = () =>
     runAction(editingRadioId !== null ? "save-radio-seeds" : "save-radio-playlist", async () => {
       const payload: Record<string, unknown> = { seedTrackIds: radioSeedIds };
+      if (hasSubsonicConnection) payload.connection = connectionPayload;
       if (editingRadioId === null) {
         payload.name = filterPlaylistName.trim() || "Radio";
-        if (hasSubsonicConnection) payload.connection = connectionPayload;
         await callApi("/api/playlists/radio", { method: "POST", body: JSON.stringify(payload) });
       } else {
         await callApi(`/api/playlists/${editingRadioId}/seeds`, { method: "PUT", body: JSON.stringify(payload) });

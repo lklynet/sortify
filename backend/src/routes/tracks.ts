@@ -1,11 +1,9 @@
 import express from "express";
 import { db, readTracksStmt } from "../db.js";
-import { appState, log } from "../state.js";
-import { audioAnalysisVersion } from "../config.js";
-import { buildTrackFilterWhere, syncablePathClause } from "../track-filter.js";
+import { buildTrackFilterWhere } from "../track-filter.js";
 import { audioFeaturesFromTrack } from "../scan.js";
 import { tagsFromTrack, audioVectorFromTrack } from "../playlist-generator.js";
-import type { TrackRecord, AudioAnalysis } from "../types.js";
+import type { TrackRecord } from "../types.js";
 
 const router = express.Router();
 

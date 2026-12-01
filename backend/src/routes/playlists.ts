@@ -2,20 +2,28 @@ import express from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { db, readTracksStmt, deletePlaylistByIdStmt, deletePlaylistTracksByPlaylistIdStmt, insertPlaylistTrackStmt, refreshProtectedPlaylistStmt, updatePlaylistArtworkStmt, insertPlaylistStmt } from "../db.js";
-import { appState, log } from "../state.js";
+import { db, deletePlaylistByIdStmt, deletePlaylistTracksByPlaylistIdStmt, insertPlaylistTrackStmt, refreshProtectedPlaylistStmt, updatePlaylistArtworkStmt, insertPlaylistStmt } from "../db.js";
+import { appState } from "../state.js";
 import { generatedArtworkDir, playlistArtworkRenderVersion } from "../config.js";
-import { appendLog, clamp, syncWorkerConnectionFromSettings } from "../settings.js";
-import { getManagedPlaylistNamesBySlug, refreshRecommendedPlaylists, syncSubsonicPlaylists, syncSinglePlaylist, syncPlaylistArtwork, replacePlaylists, buildFilterDescription } from "../playlists.js";
-import { audioFeaturesFromTrack, resolveConnection, deleteGeneratedArtworkFile, extractSubsonicSongId, hashText } from "../scan.js";
+import { appendLog, clamp } from "../settings.js";
+import { refreshRecommendedPlaylists, syncSubsonicPlaylists, syncSinglePlaylist, buildFilterDescription } from "../playlists.js";
+import { resolveConnection, deleteGeneratedArtworkFile, extractSubsonicSongId, hashText } from "../scan.js";
 import { uploadNavidromePlaylistArtwork, subsonicRequest, navidromeLogin, type SubsonicConnection } from "../subsonic-client.js";
 import { buildTrackFilterWhere, syncablePathClause } from "../track-filter.js";
-import { generateCandidates, tagsFromTrack, audioVectorFromTrack, type PlaylistCandidate } from "../playlist-generator.js";
+import { generateCandidates, tagsFromTrack } from "../playlist-generator.js";
 import { renderPlaylistArtwork, sanitizeFilename } from "../artwork-renderer.js";
 import { normalizeTag } from "../tags.js";
-import type { TrackRecord, PlaylistRecord, AudioAnalysis } from "../types.js";
+import type { TrackRecord, PlaylistRecord } from "../types.js";
 
 const router = express.Router();
+
+function tryResolveConnection(input: unknown): SubsonicConnection | null {
+  try {
+    return resolveConnection(input);
+  } catch {
+    return null;
+  }
+}
 
 router.post("/api/playlists/generate", async (req, res) => {
   const requestedCount = Number(req.body?.weeklyPlaylistCount ?? appState.workerState.weeklyPlaylistCount);
@@ -45,7 +53,7 @@ router.get("/api/playlists", (_req, res) => {
          ORDER BY pt.position`
       )
       .all(playlist.id);
-    let seedIds: number[] = [];
+    let seedIds: number[];
     try {
       seedIds = (JSON.parse(playlist.seeds_json || "[]") as unknown[]).filter((v): v is number => Number.isInteger(v) && (v as number) > 0);
     } catch { seedIds = []; }
@@ -166,7 +174,7 @@ router.delete("/api/playlists/:id", async (req, res) => {
   }
   deleteGeneratedArtworkFile(existing.artwork_path);
   deletePlaylistByIdStmt.run(id);
-  const connection = resolveConnection(req.body?.connection ?? req.body);
+  const connection = tryResolveConnection(req.body?.connection ?? req.body);
   if (connection) {
     const remoteList = await subsonicRequest<{ playlists?: { playlist?: Array<{ id: string; name: string }> } }>(connection, "getPlaylists.view");
     const remoteId = remoteList.playlists?.playlist?.find((p) => p.name === existing.name)?.id;
@@ -196,75 +204,17 @@ router.post("/api/playlists/:id/refresh", async (req, res) => {
     res.status(404).json({ error: "Playlist not found" });
     return;
   }
-  const tracks = db
-    .prepare("SELECT id, path, title, artist, album, year, duration, tags_json, audio_features_json, audio_vector_json, analysis_version, analysis_updated_at, play_count, favorite FROM tracks")
-    .all() as TrackRecord[];
-  const syncableTracks = tracks.filter((track) => Boolean(extractSubsonicSongId(track.path)));
-  const enrichedTracks = syncableTracks.map((track) => ({
-    id: track.id,
-    title: track.title,
-    artist: track.artist,
-    album: track.album,
-    year: track.year,
-    tags_json: track.tags_json,
-    audio_features_json: track.audio_features_json,
-    play_count: track.play_count,
-    favorite: track.favorite,
-    tags: tagsFromTrack(track)
-  }));
   let newTrackIds: number[] = [];
   if (existing.filter_json) {
     let filters: Record<string, unknown> = {};
     try { filters = JSON.parse(existing.filter_json) as Record<string, unknown>; } catch { /* ignore */ }
-    const filterPool = enrichedTracks.filter((track) => {
-      if (Array.isArray(filters.selectedTags) && (filters.selectedTags as string[]).length > 0) {
-        const needles = (filters.selectedTags as string[]).map((t) => String(t).toLowerCase());
-        if (!needles.every((needle) => track.tags.some((tag) => tag.toLowerCase().includes(needle)))) return false;
-      }
-      if (typeof filters.bpmMin === "number" && !Number.isNaN(filters.bpmMin as number)) {
-        const af = audioFeaturesFromTrack({ audio_features_json: track.audio_features_json } as TrackRecord);
-        if ((af?.bpm ?? 0) < (filters.bpmMin as number)) return false;
-      }
-      if (typeof filters.bpmMax === "number" && !Number.isNaN(filters.bpmMax as number)) {
-        const af = audioFeaturesFromTrack({ audio_features_json: track.audio_features_json } as TrackRecord);
-        if ((af?.bpm ?? 0) > (filters.bpmMax as number)) return false;
-      }
-      if (typeof filters.keyQuery === "string" && filters.keyQuery) {
-        const af = audioFeaturesFromTrack({ audio_features_json: track.audio_features_json } as TrackRecord);
-        const qk = (filters.keyQuery as string).toLowerCase();
-        if (!(af?.key ?? "").toLowerCase().includes(qk) && !(af?.camelotKey ?? "").toLowerCase().includes(qk)) return false;
-      }
-      if (typeof filters.energyMin === "number" && !Number.isNaN(filters.energyMin as number)) {
-        const af = audioFeaturesFromTrack({ audio_features_json: track.audio_features_json } as TrackRecord);
-        if ((af?.energy ?? 0) * 100 < (filters.energyMin as number)) return false;
-      }
-      if (typeof filters.energyMax === "number" && !Number.isNaN(filters.energyMax as number)) {
-        const af = audioFeaturesFromTrack({ audio_features_json: track.audio_features_json } as TrackRecord);
-        if ((af?.energy ?? 0) * 100 > (filters.energyMax as number)) return false;
-      }
-      if (typeof filters.yearMin === "number" && !Number.isNaN(filters.yearMin as number)) {
-        if ((track.year ?? 0) < (filters.yearMin as number)) return false;
-      }
-      if (typeof filters.yearMax === "number" && !Number.isNaN(filters.yearMax as number)) {
-        if ((track.year ?? 0) > (filters.yearMax as number)) return false;
-      }
-      if (typeof filters.keyMode === "string" && filters.keyMode) {
-        const af = audioFeaturesFromTrack({ audio_features_json: track.audio_features_json } as TrackRecord);
-        const key = (af?.key ?? "").toLowerCase();
-        const isMinor = key.includes("m") && !key.includes("major");
-        const isMajor = key && !isMinor;
-        if (filters.keyMode === "minor" && !isMinor) return false;
-        if (filters.keyMode === "major" && !isMajor) return false;
-      }
-      if (typeof filters.q === "string" && filters.q.trim()) {
-        const haystack = `${track.title ?? ""} ${track.artist ?? ""} ${track.album ?? ""}`.toLowerCase();
-        const tokens = (filters.q as string).trim().toLowerCase().split(/\s+/).filter(Boolean);
-        if (tokens.length > 0 && !tokens.some((token) => haystack.includes(token))) return false;
-      }
-      return true;
-    });
-    const poolIds = filterPool.slice(0, appState.settings.maxTracksPerPlaylist).map((t) => t.id);
-    let radioSeedIds: number[] = [];
+    const { where, params } = buildTrackFilterWhere(filters);
+    const orderBy = existing.fewest_listens_priority ? "ORDER BY play_count ASC, id ASC" : "ORDER BY id";
+    const rows = db
+      .prepare(`SELECT id FROM tracks WHERE ${where} AND ${syncablePathClause()} ${orderBy} LIMIT ?`)
+      .all(...params, appState.settings.maxTracksPerPlaylist) as Array<{ id: number }>;
+    const poolIds = rows.map((row) => row.id);
+    let radioSeedIds: number[];
     try {
       radioSeedIds = (JSON.parse(existing.seeds_json || "[]") as unknown[]).filter((v): v is number => Number.isInteger(v) && (v as number) > 0);
     } catch { radioSeedIds = []; }
@@ -274,14 +224,26 @@ router.post("/api/playlists/:id/refresh", async (req, res) => {
     } else {
       newTrackIds = poolIds;
     }
-    if (existing.fewest_listens_priority && newTrackIds.length > 0) {
-      const pcRows = db.prepare(`SELECT id, play_count FROM tracks WHERE id IN (${newTrackIds.map(() => "?").join(",")})`).all(...newTrackIds) as Array<{ id: number; play_count: number }>;
-      const pcById = new Map<number, number>(pcRows.map((row) => [row.id, row.play_count]));
-      newTrackIds.sort((a, b) => (pcById.get(a) ?? 0) - (pcById.get(b) ?? 0));
-    }
   } else {
+    const tracks = db
+      .prepare("SELECT id, path, title, artist, album, year, duration, tags_json, audio_features_json, audio_vector_json, analysis_version, analysis_updated_at, play_count, favorite FROM tracks")
+      .all() as TrackRecord[];
+    const syncableTracks = tracks.filter((track) => Boolean(extractSubsonicSongId(track.path)));
+    const enrichedTracks = syncableTracks.map((track) => ({
+      id: track.id,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      year: track.year,
+      tags_json: track.tags_json,
+      audio_features_json: track.audio_features_json,
+      audio_vector_json: track.audio_vector_json,
+      play_count: track.play_count,
+      favorite: track.favorite,
+      tags: tagsFromTrack(track)
+    }));
     const candidates = await generateCandidates({
-      tracks: enrichedTracks as any,
+      tracks: enrichedTracks,
       desiredWeeklyPlaylists: 1,
       maxTracksPerPlaylist: appState.settings.maxTracksPerPlaylist,
       generationKey: randomUUID(),
@@ -326,9 +288,9 @@ router.post("/api/playlists/:id/refresh", async (req, res) => {
     artwork_signature: signature,
     artwork_updated_at: now
   });
-  const connection = resolveConnection(req.body?.connection ?? req.body);
+  const connection = tryResolveConnection(req.body?.connection ?? req.body);
   if (connection) {
-    await syncSinglePlaylist(connection, id, now);
+    await syncSinglePlaylist(connection, id);
   }
   appendLog({
     level: "info",
@@ -370,7 +332,7 @@ router.post("/api/playlists/:id/artwork", async (req, res) => {
     artwork_signature: newSignature,
     artwork_updated_at: new Date().toISOString()
   });
-  const connection = resolveConnection(req.body?.connection ?? req.body);
+  const connection = tryResolveConnection(req.body?.connection ?? req.body);
   if (connection) {
     const token = await navidromeLogin(connection);
     const remoteList = await subsonicRequest<{ playlists?: { playlist?: Array<{ id: string; name: string }> } }>(connection, "getPlaylists.view");
@@ -427,9 +389,9 @@ router.post("/api/playlists/filter", async (req, res) => {
     message: `Filter playlist created`,
     meta: { id: playlistId, name, tracks: cappedTrackIds.length }
   });
-  const connection = resolveConnection(req.body?.connection ?? req.body);
+  const connection = tryResolveConnection(req.body?.connection ?? req.body);
   if (connection) {
-    await syncSinglePlaylist(connection, playlistId, now);
+    await syncSinglePlaylist(connection, playlistId);
   }
   res.json({ ok: true, id: playlistId, name, slug });
 });
@@ -602,22 +564,22 @@ router.post("/api/playlists/radio", async (req, res) => {
     message: "Radio playlist created",
     meta: { id: playlistId, name, seeds: seeds.length, tracks: trackIds.length }
   });
-  const connection = resolveConnection(req.body?.connection ?? req.body);
+  const connection = tryResolveConnection(req.body?.connection ?? req.body);
   if (connection) {
-    await syncSinglePlaylist(connection, playlistId, now);
+    await syncSinglePlaylist(connection, playlistId);
   }
   res.json({ ok: true, id: playlistId, name, slug, seedCount: seeds.length, trackCount: trackIds.length });
 });
 
-router.put("/api/playlists/:id/seeds", (req, res) => {
+router.put("/api/playlists/:id/seeds", async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isFinite(id)) {
     res.status(400).json({ error: "Invalid playlist id" });
     return;
   }
   const existing = db
-    .prepare("SELECT id, slug, name, seeds_json FROM playlists WHERE id = ?")
-    .get(id) as { id: number; slug: string; name: string; seeds_json: string } | undefined;
+    .prepare("SELECT id, slug, name, seeds_json, fewest_listens_priority FROM playlists WHERE id = ?")
+    .get(id) as { id: number; slug: string; name: string; seeds_json: string; fewest_listens_priority: number } | undefined;
   if (!existing || !existing.seeds_json) {
     res.status(404).json({ error: "Radio playlist not found" });
     return;
@@ -634,15 +596,44 @@ router.put("/api/playlists/:id/seeds", (req, res) => {
   }
   const filters = deriveRadioFilter(seeds);
   const description = radioSeedDescription(filters, seeds.length);
-  db.prepare("UPDATE playlists SET filter_json = ?, seeds_json = ?, description = ?, updated_at = ? WHERE id = ?")
-    .run(JSON.stringify(filters), JSON.stringify(seeds.map((seed) => seed.id)), description, new Date().toISOString(), id);
+  const { where, params } = buildTrackFilterWhere(filters);
+  const orderBy = existing.fewest_listens_priority ? "ORDER BY play_count ASC, id ASC" : "ORDER BY RANDOM()";
+  const matchRows = db
+    .prepare(`SELECT id FROM tracks WHERE ${where} AND ${syncablePathClause()} ${orderBy} LIMIT ?`)
+    .all(...params, appState.settings.maxTracksPerPlaylist * 2) as Array<{ id: number }>;
+  const seedSet = new Set(seeds.map((seed) => seed.id));
+  const trackIds = [...seedTrackIds.filter((seedId) => seedSet.has(seedId)), ...matchRows.map((row) => row.id).filter((trackId) => !seedSet.has(trackId))].slice(0, appState.settings.maxTracksPerPlaylist);
+  const now = new Date().toISOString();
+  db.transaction(() => {
+    db.prepare("UPDATE playlists SET filter_json = ?, seeds_json = ?, description = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(filters), JSON.stringify(seeds.map((seed) => seed.id)), description, now, id);
+    deletePlaylistTracksByPlaylistIdStmt.run(id);
+    trackIds.forEach((trackId, position) => {
+      insertPlaylistTrackStmt.run(id, trackId, position + 1);
+    });
+  })();
+  let syncError: string | null = null;
+  const connection = tryResolveConnection(req.body?.connection ?? req.body);
+  if (connection) {
+    try {
+      await syncSinglePlaylist(connection, id);
+    } catch (error) {
+      syncError = error instanceof Error ? error.message : "Failed syncing radio playlist to Navidrome";
+      appendLog({
+        level: "warn",
+        scope: "playlist",
+        message: "Radio playlist sync failed after seed update",
+        meta: { id, name: existing.name, error: syncError }
+      });
+    }
+  }
   appendLog({
     level: "info",
     scope: "playlist",
     message: "Radio playlist seeds updated",
-    meta: { id, name: existing.name, seeds: seeds.length }
+    meta: { id, name: existing.name, seeds: seeds.length, tracks: trackIds.length }
   });
-  res.json({ ok: true, seedCount: seeds.length, description });
+  res.json({ ok: true, seedCount: seeds.length, trackCount: trackIds.length, description, syncError });
 });
 
 async function renderFilterPlaylistArtwork(slug: string, title: string, trackIds: number[]): Promise<string> {

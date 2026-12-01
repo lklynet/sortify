@@ -860,7 +860,7 @@ export async function generateCandidates(
       const pooled = rerankTrackPoolForPlaylist(ranked, 42, centroid, decadeAudioVector, trackTagsByTrackId, audioVectorByTrackId, artistByTrackId, playCountByTrackId, favoriteByTrackId, maxPlayCount, fewestListensPriorityFor(`decade-${decade}-${slugify(genre)}`));
       if (pooled.length < 10) continue;
       const pooledAudioVector = averageAudioVector(pooled, audioVectorByTrackId);
-      const { name, description } = buildPlaylistName({ source: "cluster", signatureTags: centroid });
+      const { description } = buildPlaylistName({ source: "cluster", signatureTags: centroid });
       const decadeSlug = `decade-${decade}-${slugify(genre)}`;
       candidates.push({ name: `${titleCaseWords(genre)}: ${decade}`, slug: decadeSlug, description, trackIds: pooled, source: "cluster", signatureTags: centroid, audioVector: pooledAudioVector });
     }

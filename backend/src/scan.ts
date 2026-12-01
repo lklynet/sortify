@@ -7,11 +7,11 @@ import { deriveBaseTags, mergeRankedTagSources, normalizeTag, uniqueTags } from 
 import { fetchSubsonicSongs, buildSubsonicStreamUrl, getSubsonicConnection, type SubsonicConnection } from "./subsonic-client.js";
 import { fetchLastFmTags } from "./lastfm.js";
 import { fetchMusicBrainzTags } from "./musicbrainz.js";
-import { audioAnalysisScriptFile, audioAnalysisEnabled, audioAnalysisSampleSeconds, audioAnalysisTimeoutMs, audioAnalysisVersion, generatedArtworkDir, dbFile } from "./config.js";
-import { appState, log } from "./state.js";
+import { audioAnalysisScriptFile, audioAnalysisEnabled, audioAnalysisSampleSeconds, audioAnalysisTimeoutMs, audioAnalysisVersion, generatedArtworkDir } from "./config.js";
+import { appState } from "./state.js";
 import { db, upsertTrackStmt, readTrackScanStateStmt, deleteTrackByPathStmt, updateTrackPlayStatsStmt } from "./db.js";
-import { clamp, syncWorkerConnectionFromSettings, appendLog } from "./settings.js";
-import type { TrackRecord, AudioAnalysis, PlaylistRecord, ScanProgress } from "./types.js";
+import { clamp, appendLog } from "./settings.js";
+import type { TrackRecord, AudioAnalysis, ScanProgress } from "./types.js";
 
 export const lastFmArtistTagsCache = new Map<string, string[]>();
 export const lastFmAlbumTagsCache = new Map<string, string[]>();

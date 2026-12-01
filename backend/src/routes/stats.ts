@@ -1,6 +1,6 @@
 import express from "express";
-import { db, readTracksStmt } from "../db.js";
-import { appState, log } from "../state.js";
+import { db } from "../db.js";
+import { appState } from "../state.js";
 import { dbFile, audioAnalysisVersion } from "../config.js";
 
 const router = express.Router();
@@ -33,7 +33,6 @@ router.get("/api/stats/library", (_req, res) => {
   const keyCounts = new Map<string, number>();
   const decadeCounts = new Map<string, number>();
   const languageCounts = new Map<string, number>();
-  const genreCounts = new Map<string, number>();
   const bpmValues: number[] = [];
   const buckets: Record<string, number[]> = { energy: new Array(10).fill(0), valence: new Array(10).fill(0), danceability: new Array(10).fill(0), acousticness: new Array(10).fill(0), instrumentalness: new Array(10).fill(0), brightness: new Array(10).fill(0) };
   const bpmKeys = ["energy", "valence", "danceability", "acousticness", "instrumentalness", "brightness"] as const;

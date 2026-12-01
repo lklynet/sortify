@@ -1,15 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
-import { generateCandidates, hashSeed, seededRandom, limitTracksByArtist, tagsFromTrack, audioVectorFromTrack, maxArtistPerPlaylist, maxArtistFallbackPerPlaylist, type PlaylistCandidate } from "./playlist-generator.js";
-import { buildSubsonicStreamUrl, getSubsonicConnection, subsonicRequest, navidromeLogin, uploadNavidromePlaylistArtwork, fetchSubsonicSongs, type SubsonicConnection } from "./subsonic-client.js";
+import { generateCandidates, tagsFromTrack, type PlaylistCandidate } from "./playlist-generator.js";
+import { subsonicRequest, navidromeLogin, uploadNavidromePlaylistArtwork, type SubsonicConnection } from "./subsonic-client.js";
 import { renderPlaylistArtwork, sanitizeFilename } from "./artwork-renderer.js";
 import { buildTrackFilterWhere, syncablePathClause } from "./track-filter.js";
-import { deleteGeneratedArtworkFile, pruneGeneratedArtworkFiles, resolveConnection, audioFeaturesFromTrack, isoWeekKey, weeklyRotatedTrackIds, extractSubsonicSongId, hashText } from "./scan.js";
-import { syncWorkerConnectionFromSettings, clamp, appendLog } from "./settings.js";
+import { deleteGeneratedArtworkFile, pruneGeneratedArtworkFiles, isoWeekKey, weeklyRotatedTrackIds, extractSubsonicSongId, hashText } from "./scan.js";
+import { clamp, appendLog } from "./settings.js";
 import { generatedArtworkDir, playlistArtworkRenderVersion } from "./config.js";
-import { appState, log } from "./state.js";
-import { db, readTracksStmt, insertPlaylistStmt, updatePlaylistMetadataStmt, refreshProtectedPlaylistStmt, refreshProtectedPlaylistDescriptionStmt, updatePlaylistArtworkStmt, deletePlaylistByIdStmt, deletePlaylistTracksByPlaylistIdStmt, insertPlaylistTrackStmt, insertPlaylistSnapshotStmt, readPlaylistTrackIdsStmt, markPlaylistsNotRecommendedStmt, findPlaylistBySlugStmt } from "./db.js";
-import type { TrackRecord, PlaylistRecord, AudioAnalysis } from "./types.js";
+import { appState } from "./state.js";
+import { db, insertPlaylistStmt, updatePlaylistMetadataStmt, refreshProtectedPlaylistStmt, refreshProtectedPlaylistDescriptionStmt, updatePlaylistArtworkStmt, deletePlaylistByIdStmt, deletePlaylistTracksByPlaylistIdStmt, insertPlaylistTrackStmt, insertPlaylistSnapshotStmt, readPlaylistTrackIdsStmt, markPlaylistsNotRecommendedStmt, findPlaylistBySlugStmt } from "./db.js";
+import type { TrackRecord, PlaylistRecord } from "./types.js";
 
 export function getManagedPlaylistNamesBySlug() {
   const rows = db
@@ -124,7 +124,16 @@ export async function syncPlaylistArtwork(
   }
 }
 
-export async function syncSinglePlaylist(connection: SubsonicConnection, playlistId: number, now: string) {
+let subsonicSyncTail: Promise<void> = Promise.resolve();
+
+function serializeSubsonicSync<T>(fn: () => Promise<T>): Promise<T> {
+  const run = subsonicSyncTail.then(fn, fn);
+  subsonicSyncTail = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+export async function syncSinglePlaylist(connection: SubsonicConnection, playlistId: number) {
+  return serializeSubsonicSync(async () => {
   const playlist = db
     .prepare(
       `SELECT id, slug, name, description, mode, selected, sync_target, is_recommended, updated_at,
@@ -199,9 +208,11 @@ export async function syncSinglePlaylist(connection: SubsonicConnection, playlis
     async () => token
   );
   appState.previousRecommendedPlaylistNamesBySlug.set(playlist.slug, playlist.name);
+  });
 }
 
 export async function syncSubsonicPlaylists(connection: SubsonicConnection) {
+  return serializeSubsonicSync(async () => {
   const managedPlaylists = db
     .prepare(
       `SELECT id, slug, name, description, mode, selected, sync_target, is_recommended, updated_at,
@@ -343,6 +354,7 @@ export async function syncSubsonicPlaylists(connection: SubsonicConnection) {
   }
   appState.previousRecommendedPlaylistNamesBySlug = new Map(managedPlaylists.map((playlist) => [playlist.slug, playlist.name]));
   return { applied, removed, total: managedPlaylists.length };
+  });
 }
 
 export async function refreshRecommendedPlaylists(
@@ -404,23 +416,19 @@ export async function refreshRecommendedPlaylists(
     .prepare("SELECT id, slug, name, filter_json, seeds_json, fewest_listens_priority FROM playlists WHERE mode = 'pinned' AND filter_json != ''")
     .all() as Array<{ id: number; slug: string; name: string; filter_json: string; seeds_json: string; fewest_listens_priority: number }>;
   for (const fp of filterPlaylists) {
-    let filters: Record<string, unknown> = {};
+    let filters: Record<string, unknown>;
     try { filters = JSON.parse(fp.filter_json) as Record<string, unknown>; } catch { continue; }
-    let seedIds: number[] = [];
+    let seedIds: number[];
     try {
       seedIds = (JSON.parse(fp.seeds_json || "[]") as unknown[]).filter((v): v is number => Number.isInteger(v) && (v as number) > 0);
     } catch { seedIds = []; }
     const { where, params } = buildTrackFilterWhere(filters);
+    const orderBy = fp.fewest_listens_priority ? "ORDER BY play_count ASC, id ASC" : "ORDER BY id";
     const rows = db
-      .prepare(`SELECT id FROM tracks WHERE ${where} AND ${syncablePathClause()} ORDER BY id LIMIT ?`)
-      .all(...params, Math.max(appState.settings.maxTracksPerPlaylist - seedIds.length, 1)) as Array<{ id: number }>;
+      .prepare(`SELECT id FROM tracks WHERE ${where} AND ${syncablePathClause()} ${orderBy} LIMIT ?`)
+      .all(...params, appState.settings.maxTracksPerPlaylist) as Array<{ id: number }>;
     const seedSet = new Set(seedIds);
     const trackIds = [...seedIds, ...rows.map((row) => row.id).filter((id) => !seedSet.has(id))].slice(0, appState.settings.maxTracksPerPlaylist);
-    if (fp.fewest_listens_priority && trackIds.length > 0) {
-      const pcRows = db.prepare(`SELECT id, play_count FROM tracks WHERE id IN (${trackIds.map(() => "?").join(",")})`).all(...trackIds) as Array<{ id: number; play_count: number }>;
-      const pcById = new Map<number, number>(pcRows.map((row) => [row.id, row.play_count]));
-      trackIds.sort((a, b) => (pcById.get(a) ?? 0) - (pcById.get(b) ?? 0));
-    }
     if (trackIds.length < 5) continue;
     const description = seedIds.length > 0
       ? `${buildFilterDescription(filters)} · ${seedIds.length} radio seeds`
